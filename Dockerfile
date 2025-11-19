@@ -7,9 +7,15 @@ RUN apk add --no-cache make git bash
 # Set working directory
 WORKDIR /app
 
-# Add cache busting
-ADD https://api.github.com/repos/akave-ai/akavesdk/git/refs/heads/main /tmp/version.json
-RUN git clone -b main https://github.com/akave-ai/akavesdk .
+# Build arguments for versioning and cache busting
+ARG BUILD_VERSION
+ARG GIT_COMMIT=main
+ARG BUILD_DATE
+ARG CACHEBUST=1
+
+# Clone the repository and checkout the specified commit (cache bust controlled by CACHEBUST)
+RUN git clone https://github.com/akave-ai/akavesdk.git . && \
+  git reset --hard ${GIT_COMMIT}
 
 # Set the target platform for the build
 ARG TARGETOS
@@ -18,6 +24,17 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH make build
 
 # Final image
 FROM --platform=$TARGETPLATFORM alpine:3.19
+
+# Declare build args again for labels
+ARG BUILD_VERSION
+ARG GIT_COMMIT
+ARG BUILD_DATE
+
+# Add version labels
+LABEL version="${BUILD_VERSION}" \
+      git_commit="${GIT_COMMIT}" \
+      build_date="${BUILD_DATE}" \
+      description="Akave Link API Service"
 
 # Install Node.js and npm
 RUN apk add --no-cache nodejs npm
@@ -31,8 +48,9 @@ WORKDIR /app
 # Copy package files first (better layer caching)
 COPY package*.json ./
 
-# Install only production dependencies
-RUN npm install --production
+# Cache bust npm install with CACHEBUST arg (used here only to trigger rebuild)
+ARG CACHEBUST
+RUN npm ci --prefer-offline=false --only=production && npm cache clean --force
 
 # Copy source files
 COPY server.js ./
